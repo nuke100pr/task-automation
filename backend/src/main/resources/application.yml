@@ -1,0 +1,111 @@
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+  forward-headers-strategy: framework
+
+spring:
+  application:
+    name: workflow-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/tap}
+    username: ${DB_USER:tap}
+    password: ${DB_PASSWORD:tap}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+      minimum-idle: 2
+      connection-timeout: 5000
+  flyway:
+    enabled: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 500ms
+  rabbitmq:
+    host: ${RABBIT_HOST:localhost}
+    port: ${RABBIT_PORT:5672}
+    username: ${RABBIT_USER:guest}
+    password: ${RABBIT_PASSWORD:guest}
+    listener:
+      simple:
+        acknowledge-mode: auto
+        default-requeue-rejected: false   # failures go to the dead-letter queue, never loop
+        prefetch: 5
+        concurrency: ${WORKER_CONCURRENCY:4}
+        max-concurrency: ${WORKER_MAX_CONCURRENCY:8}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      group-id: tap-analytics
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+    listener:
+      ack-mode: record
+  mail:
+    host: ${SMTP_HOST:localhost}
+    port: ${SMTP_PORT:1025}
+    username: ${SMTP_USER:}
+    password: ${SMTP_PASSWORD:}
+    properties:
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 10000
+      mail.smtp.writetimeout: 10000
+      mail.smtp.auth: ${SMTP_AUTH:false}
+      mail.smtp.starttls.enable: ${SMTP_STARTTLS:false}
+  jackson:
+    default-property-inclusion: non_null
+    serialization:
+      write-dates-as-timestamps: false
+  threads:
+    virtual:
+      enabled: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+app:
+  # Which roles this process plays. The same jar runs as the API/scheduler node and as worker nodes.
+  scheduler:
+    enabled: ${APP_SCHEDULER_ENABLED:true}
+  worker:
+    enabled: ${APP_WORKER_ENABLED:true}
+    id: ${HOSTNAME:local-worker}
+  kafka:
+    enabled: ${APP_KAFKA_ENABLED:false}
+    topic: tap.workflow-events
+  security:
+    jwt-secret: ${APP_JWT_SECRET:dev-only-jwt-secret-change-me-0123456789abcdef}
+    jwt-ttl: 12h
+    internal-token: ${APP_INTERNAL_TOKEN:dev-internal-token}
+    # Base64 of 32 random bytes: `openssl rand -base64 32`
+    encryption-key: ${APP_ENCRYPTION_KEY:ZGV2LW9ubHktZW5jcnlwdGlvbi1rZXktMzItYnl0ZXM=}
+    public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:8000}
+    admin-emails: ${APP_ADMIN_EMAILS:}
+  mail:
+    from: ${MAIL_FROM:automations@localhost}
+  http-action:
+    allow-private-networks: ${APP_HTTP_ALLOW_PRIVATE:false}
+    max-timeout: 30s
+    max-response-bytes: 262144
+    max-redirects: 3
+  limits:
+    max-payload-bytes: 262144
+    max-actions-per-workflow: 20
+    max-concurrent-actions-per-workspace: ${APP_MAX_CONCURRENT_ACTIONS:10}
+    max-execution-duration: 8d
+  engine:
+    redispatch-after: 2m
+    running-action-timeout: 5m
+    poll-interval-ms: 2000
+    misfire-grace: 60s

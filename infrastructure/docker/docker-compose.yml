@@ -1,0 +1,123 @@
+# Local / single-host deployment of the whole platform.
+#   docker compose -f infrastructure/docker/docker-compose.yml up --build
+# Dashboard:        http://localhost:8000
+# Test inbox (SMTP): http://localhost:8025
+# RabbitMQ console: http://localhost:15672  (guest / guest)
+# With Kafka:       docker compose -f infrastructure/docker/docker-compose.yml --profile events up --build
+#                   (and set APP_KAFKA_ENABLED=true in infrastructure/docker/.env)
+
+name: task-automation
+
+x-backend-env: &backend-env
+  DB_URL: jdbc:postgresql://postgres:5432/tap
+  DB_USER: tap
+  DB_PASSWORD: ${POSTGRES_PASSWORD:-tap}
+  REDIS_HOST: redis
+  RABBIT_HOST: rabbitmq
+  KAFKA_BOOTSTRAP: kafka:9092
+  APP_KAFKA_ENABLED: ${APP_KAFKA_ENABLED:-false}
+  SMTP_HOST: ${SMTP_HOST:-mailpit}
+  SMTP_PORT: ${SMTP_PORT:-1025}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_AUTH: ${SMTP_AUTH:-false}
+  SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
+  MAIL_FROM: ${MAIL_FROM:-automations@localhost}
+  APP_JWT_SECRET: ${APP_JWT_SECRET:-dev-only-jwt-secret-change-me-0123456789abcdef}
+  APP_INTERNAL_TOKEN: ${APP_INTERNAL_TOKEN:-dev-internal-token}
+  APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-ZGV2LW9ubHktZW5jcnlwdGlvbi1rZXktMzItYnl0ZXM=}
+  APP_PUBLIC_BASE_URL: ${APP_PUBLIC_BASE_URL:-http://localhost:8000}
+  APP_ADMIN_EMAILS: ${APP_ADMIN_EMAILS:-}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: tap
+      POSTGRES_USER: tap
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tap}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tap -d tap"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru"]
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    ports: ["5672:5672", "15672:15672"]
+    volumes: [rabbitdata:/var/lib/rabbitmq]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["1025:1025", "8025:8025"]
+
+  kafka:
+    image: bitnami/kafka:3.7
+    profiles: ["events"]
+    environment:
+      KAFKA_CFG_NODE_ID: "1"
+      KAFKA_CFG_PROCESS_ROLES: controller,broker
+      KAFKA_CFG_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_CFG_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CFG_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CFG_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+    ports: ["9092:9092"]
+
+  # API + scheduler + outbox relay. Does not consume action tasks.
+  backend:
+    build: ../../backend
+    environment:
+      <<: *backend-env
+      APP_WORKER_ENABLED: "false"
+      APP_SCHEDULER_ENABLED: "true"
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8080/actuator/health/readiness || exit 1"]
+      interval: 10s
+      retries: 30
+
+  # Action workers. Scale horizontally: docker compose up --scale worker=4
+  worker:
+    build: ../../backend
+    environment:
+      <<: *backend-env
+      APP_WORKER_ENABLED: "true"
+      APP_SCHEDULER_ENABLED: "false"
+      WORKER_CONCURRENCY: "4"
+    depends_on:
+      backend: { condition: service_healthy }
+
+  gateway:
+    build:
+      context: ../..
+      dockerfile: api-gateway/go/Dockerfile
+    environment:
+      BACKEND_URL: http://backend:8080
+      INTERNAL_TOKEN: ${APP_INTERNAL_TOKEN:-dev-internal-token}
+      REDIS_ADDR: redis:6379
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+    ports: ["8000:8000"]
+    depends_on:
+      backend: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  rabbitdata:

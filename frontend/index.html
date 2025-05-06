@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Task Automation Platform</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar" id="topbar" hidden>
+    <a class="brand" href="#/workflows">⚙ Automations</a>
+    <nav class="nav">
+      <a href="#/dashboard">Dashboard</a>
+      <a href="#/workflows">Workflows</a>
+      <a href="#/executions">Runs</a>
+      <a href="#/inbox">Inbox</a>
+      <a href="#/integrations">Integrations</a>
+      <a href="#/settings">Settings</a>
+    </nav>
+    <div class="session">
+      <select id="workspace-select" aria-label="Workspace"></select>
+      <button id="logout" class="ghost">Log out</button>
+    </div>
+  </header>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <main id="app" class="container"></main>
+</body>
+</html>
